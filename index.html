@@ -8,7 +8,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <title>Painel Autônomo · Relógio, Clima & Spotify</title>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=3" />
 </head>
 <body>
   <div class="layout">
@@ -55,6 +55,7 @@
           <button type="button" class="tab" data-tab="queue">📋 Fila</button>
         </div>
         <div class="device-wrap">
+          <button type="button" id="quickVoiceBtn" class="icon-btn" title="Buscar por voz">🎤</button>
           <select id="deviceSelect" class="device-select" aria-label="Saída de áudio">
             <option value="">Saída: Automática</option>
           </select>
@@ -117,6 +118,7 @@
               <input id="searchInput" class="input" type="search" placeholder="Buscar música ou artista no Spotify..." autocomplete="off" />
               <button type="button" id="clearSearch" class="clear-btn">×</button>
             </div>
+            <button type="button" id="voiceBtn" class="btn-voice" title="Falar música ou 'tocar ...'">🎤</button>
             <button type="submit" class="btn-primary">Buscar</button>
           </form>
           <div id="searchList" class="list">
@@ -170,6 +172,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

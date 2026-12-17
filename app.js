@@ -642,7 +642,17 @@
     }, 180);
   };
 
-  // ---------------- Search ----------------
+  // ---------------- Search & Voice Search ----------------
+  function switchTab(tabName) {
+    currentTab = tabName;
+    tabsEl.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tabName));
+    updateAuthUI();
+    if (getToken()) {
+      if (currentTab === 'playlists' && !playlistsLoaded) loadPlaylists();
+      if (currentTab === 'queue') loadQueue();
+    }
+  }
+
   $('searchInput').oninput = () => {
     $('clearSearch').classList.toggle('show', $('searchInput').value.length > 0);
   };
@@ -652,10 +662,11 @@
     $('searchInput').focus();
   };
 
-  $('searchForm').onsubmit = async (e) => {
-    e.preventDefault();
-    const q = $('searchInput').value.trim();
+  async function runSearch(rawQuery, autoPlayFirst = false) {
+    const q = (rawQuery || '').trim();
     if (!q) return;
+    $('searchInput').value = q;
+    $('clearSearch').classList.toggle('show', q.length > 0);
     $('searchInput').blur();
     $('searchList').innerHTML = '<div class="empty">Buscando...</div>';
     try {
@@ -671,10 +682,109 @@
         return;
       }
       renderTrackList($('searchList'), items);
+      if (autoPlayFirst && items[0]?.uri) {
+        toast('Tocando: ' + items[0].name, 'ok');
+        await playUri(items[0].uri);
+      }
     } catch (_) {
       $('searchList').innerHTML = '<div class="empty">Erro ao buscar no Spotify.</div>';
     }
+  }
+
+  $('searchForm').onsubmit = async (e) => {
+    e.preventDefault();
+    await runSearch($('searchInput').value, false);
   };
+
+  // Web Speech API voice search (works natively in Chrome Android over HTTPS)
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let activeRec = null;
+
+  function setListeningUI(on) {
+    $('voiceBtn').classList.toggle('listening', on);
+    $('quickVoiceBtn').classList.toggle('listening', on);
+  }
+
+  function startVoiceSearch() {
+    if (!getToken()) {
+      toast('Conecte sua conta Spotify primeiro.', 'err');
+      return;
+    }
+    if (!SpeechRec) {
+      toast('Este navegador não suporta pesquisa por voz. Use o Chrome.', 'err');
+      return;
+    }
+    if (activeRec) {
+      try { activeRec.stop(); } catch (_) {}
+      activeRec = null;
+      setListeningUI(false);
+      return;
+    }
+
+    switchTab('search');
+
+    const rec = new SpeechRec();
+    rec.lang = 'pt-BR';
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    activeRec = rec;
+    let finalText = '';
+
+    rec.onstart = () => {
+      setListeningUI(true);
+      toast('🎤 Ouvindo... diga a música ou "tocar ..."');
+    };
+
+    rec.onresult = (ev) => {
+      let interim = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const chunk = ev.results[i][0]?.transcript || '';
+        if (ev.results[i].isFinal) finalText += chunk + ' ';
+        else interim += chunk;
+      }
+      const preview = (finalText + interim).trim();
+      if (preview) {
+        $('searchInput').value = preview;
+        $('clearSearch').classList.add('show');
+      }
+    };
+
+    rec.onerror = (ev) => {
+      setListeningUI(false);
+      activeRec = null;
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+        toast('Permita o uso do microfone no Chrome para buscar por voz.', 'err');
+      } else if (ev.error === 'no-speech') {
+        toast('Não ouvi nada. Toque em 🎤 e tente de novo.', 'err');
+      } else if (ev.error !== 'aborted') {
+        toast('Erro no microfone: ' + ev.error, 'err');
+      }
+    };
+
+    rec.onend = async () => {
+      setListeningUI(false);
+      activeRec = null;
+      const spoken = (finalText || $('searchInput').value || '').trim();
+      if (!spoken) return;
+      const playMatch = spoken.match(/^(?:tocar|toca|toque|coloca|coloque|reproduzir)\s+(.+)$/i);
+      if (playMatch && playMatch[1].trim()) {
+        await runSearch(playMatch[1].trim(), true);
+      } else {
+        await runSearch(spoken, false);
+      }
+    };
+
+    try {
+      rec.start();
+    } catch (_) {
+      setListeningUI(false);
+      activeRec = null;
+      toast('Não foi possível abrir o microfone.', 'err');
+    }
+  }
+
+  $('voiceBtn').onclick = startVoiceSearch;
+  $('quickVoiceBtn').onclick = startVoiceSearch;
 
   function renderTrackList(container, tracks, contextUri = null) {
     container.innerHTML = '';
