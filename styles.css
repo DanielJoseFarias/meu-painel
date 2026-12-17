@@ -203,17 +203,38 @@ html, body {
   border-color: rgba(45, 212, 191, 0.35);
 }
 
-.util-btn.kerol-on {
+.icon-btn.kerol-on {
   color: #86efac;
-  border-color: rgba(29, 185, 84, 0.6);
-  background: rgba(29, 185, 84, 0.14);
+  border-color: rgba(29, 185, 84, 0.65);
+  background: rgba(29, 185, 84, 0.18);
+  font-weight: 700;
 }
 
-.util-btn.kerol-armed {
+.icon-btn.kerol-armed {
   color: #fff;
   background: var(--danger);
   border-color: var(--danger);
+  font-weight: 700;
   animation: pulse-mic 1s infinite;
+}
+
+@media (max-height: 480px) {
+  .layout { gap: 8px; padding: 8px; }
+  .col-left { gap: 6px; }
+  .card { padding: 10px; }
+  .clock-hm { font-size: clamp(34px, 6.2vw, 52px); }
+  .clock-date { font-size: 12px; }
+  .weather-ico { font-size: 30px; }
+  .weather-temp { font-size: 28px; }
+  .weather-desc { font-size: 12px; }
+  .weather-extra { font-size: 11px; }
+  .fc-day { padding: 4px 2px; font-size: 10px; }
+  .fc-day .d-ico { font-size: 14px; margin: 1px 0; }
+  .util-btn { height: 32px; font-size: 11px; }
+  .np-cover { width: 84px; height: 84px; }
+  .np-title { font-size: 17px; }
+  .ctrl { width: 40px; height: 40px; font-size: 16px; }
+  .ctrl.play { width: 50px; height: 50px; font-size: 20px; }
 }
 
 /* Right Panel: Spotify */
