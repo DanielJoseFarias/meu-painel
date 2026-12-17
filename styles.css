@@ -203,6 +203,19 @@ html, body {
   border-color: rgba(45, 212, 191, 0.35);
 }
 
+.util-btn.kerol-on {
+  color: #86efac;
+  border-color: rgba(29, 185, 84, 0.6);
+  background: rgba(29, 185, 84, 0.14);
+}
+
+.util-btn.kerol-armed {
+  color: #fff;
+  background: var(--danger);
+  border-color: var(--danger);
+  animation: pulse-mic 1s infinite;
+}
+
 /* Right Panel: Spotify */
 .spotify-card {
   padding: 12px;

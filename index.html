@@ -8,7 +8,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <title>Painel Autônomo · Relógio, Clima & Spotify</title>
-  <link rel="stylesheet" href="styles.css?v=3" />
+  <link rel="stylesheet" href="styles.css?v=4" />
 </head>
 <body>
   <div class="layout">
@@ -39,9 +39,10 @@
       </div>
 
       <div class="util-bar">
-        <button type="button" id="wakeBtn" class="util-btn on">☀️ Tela acesa</button>
+        <button type="button" id="kerolBtn" class="util-btn" title="Escuta contínua pela palavra Kerol">👂 Kerol</button>
+        <button type="button" id="wakeBtn" class="util-btn on">☀️ Acesa</button>
         <button type="button" id="nightBtn" class="util-btn">🌙 Noturno</button>
-        <button type="button" id="fullBtn" class="util-btn">⛶ Tela cheia</button>
+        <button type="button" id="fullBtn" class="util-btn">⛶ Cheia</button>
       </div>
     </div>
 
@@ -172,6 +173,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

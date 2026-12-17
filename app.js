@@ -69,7 +69,7 @@
   $('wakeBtn').onclick = () => {
     wantWake = !wantWake;
     $('wakeBtn').classList.toggle('on', wantWake);
-    $('wakeBtn').textContent = wantWake ? '☀️ Tela acesa' : '💤 Normal';
+    $('wakeBtn').textContent = wantWake ? '☀️ Acesa' : '💤 Normal';
     syncWakeLock();
   };
 
@@ -714,10 +714,14 @@
       toast('Este navegador não suporta pesquisa por voz. Use o Chrome.', 'err');
       return;
     }
+    const resumeKerol = kerolEnabled;
+    if (kerolEnabled) pauseKerolTemporarily();
+
     if (activeRec) {
       try { activeRec.stop(); } catch (_) {}
       activeRec = null;
       setListeningUI(false);
+      if (resumeKerol) resumeKerolIfWanted();
       return;
     }
 
@@ -759,19 +763,17 @@
       } else if (ev.error !== 'aborted') {
         toast('Erro no microfone: ' + ev.error, 'err');
       }
+      if (resumeKerol) resumeKerolIfWanted();
     };
 
     rec.onend = async () => {
       setListeningUI(false);
       activeRec = null;
       const spoken = (finalText || $('searchInput').value || '').trim();
-      if (!spoken) return;
-      const playMatch = spoken.match(/^(?:tocar|toca|toque|coloca|coloque|reproduzir)\s+(.+)$/i);
-      if (playMatch && playMatch[1].trim()) {
-        await runSearch(playMatch[1].trim(), true);
-      } else {
-        await runSearch(spoken, false);
+      if (spoken) {
+        await handleVoiceCommand(spoken, false);
       }
+      if (resumeKerol) resumeKerolIfWanted();
     };
 
     try {
@@ -780,11 +782,219 @@
       setListeningUI(false);
       activeRec = null;
       toast('Não foi possível abrir o microfone.', 'err');
+      if (resumeKerol) resumeKerolIfWanted();
     }
   }
 
   $('voiceBtn').onclick = startVoiceSearch;
   $('quickVoiceBtn').onclick = startVoiceSearch;
+
+  // ---------------- Continuous Wake Word ("Kerol") ----------------
+  const WAKE_RE = /\b(?:kerol|carol|karol|carrol|querol|kelol)\b[,:\s-]*(.*)/i;
+  let kerolEnabled = false;
+  let kerolPaused = false;
+  let kerolRec = null;
+  let kerolRestartTimer = null;
+  let kerolArmedUntil = 0;
+  let kerolArmTimer = null;
+  let lastCmdKey = '';
+  let lastCmdAt = 0;
+
+  function updateKerolUI() {
+    const btn = $('kerolBtn');
+    const armed = kerolEnabled && Date.now() < kerolArmedUntil;
+    btn.classList.toggle('kerol-on', kerolEnabled && !armed);
+    btn.classList.toggle('kerol-armed', armed);
+    btn.textContent = armed ? '🎤 Fale...' : kerolEnabled ? '👂 Kerol ON' : '👂 Kerol';
+  }
+
+  function armKerol() {
+    kerolArmedUntil = Date.now() + 7000;
+    updateKerolUI();
+    toast('👂 Kerol ouvindo... diga o comando!', 'ok');
+    clearTimeout(kerolArmTimer);
+    kerolArmTimer = setTimeout(() => {
+      kerolArmedUntil = 0;
+      updateKerolUI();
+    }, 7100);
+  }
+
+  function disarmKerol() {
+    kerolArmedUntil = 0;
+    clearTimeout(kerolArmTimer);
+    updateKerolUI();
+  }
+
+  async function handleVoiceCommand(rawCmd, allowControls = true) {
+    const cmd = (rawCmd || '').trim();
+    if (!cmd) return;
+    const key = cmd.toLowerCase();
+    if (key === lastCmdKey && Date.now() - lastCmdAt < 2500) return;
+    lastCmdKey = key;
+    lastCmdAt = Date.now();
+
+    if (allowControls) {
+      if (/^(?:pausar|pausa|parar|pare)$/i.test(cmd)) {
+        const r = await spFetch('PUT', '/me/player/pause');
+        if (r.ok) { toast('⏸ Pausado', 'ok'); setTimeout(pollPlayer, 350); }
+        return;
+      }
+      if (/^(?:continuar|retomar|play|voltar a tocar)$/i.test(cmd)) {
+        const r = await spFetch('PUT', '/me/player/play');
+        if (r.ok) { toast('▶ Tocando', 'ok'); setTimeout(pollPlayer, 350); }
+        return;
+      }
+      if (/^(?:pr[oó]xima|pular|avan[cç]ar|pr[oó]xima m[uú]sica)$/i.test(cmd)) {
+        const r = await spFetch('POST', '/me/player/next');
+        if (r.ok) { toast('⏭ Próxima música', 'ok'); setTimeout(pollPlayer, 500); }
+        return;
+      }
+      if (/^(?:anterior|voltar|m[uú]sica anterior)$/i.test(cmd)) {
+        const r = await spFetch('POST', '/me/player/previous');
+        if (r.ok) { toast('⏮ Música anterior', 'ok'); setTimeout(pollPlayer, 500); }
+        return;
+      }
+      if (/^(?:curtir|curte|favoritar|gostei)$/i.test(cmd)) {
+        $('btnLike').click();
+        return;
+      }
+      const volMatch = cmd.match(/^volume\s+(\d{1,3})/i);
+      if (volMatch) {
+        const v = Math.max(0, Math.min(100, Number(volMatch[1])));
+        const r = await spFetch('PUT', `/me/player/volume?volume_percent=${v}`);
+        if (r.ok) {
+          $('volSlider').value = v;
+          $('volVal').textContent = v + '%';
+          toast(`🔊 Volume ${v}%`, 'ok');
+        }
+        return;
+      }
+    }
+
+    const playMatch = cmd.match(/^(?:tocar|toca|toque|coloca|coloque|reproduzir)\s+(.+)$/i);
+    if (playMatch && playMatch[1].trim()) {
+      switchTab('search');
+      await runSearch(playMatch[1].trim(), true);
+      return;
+    }
+
+    const searchMatch = cmd.match(/^(?:buscar|busca|pesquisar|pesquisa|procurar|procura)\s+(.+)$/i);
+    switchTab('search');
+    await runSearch((searchMatch ? searchMatch[1] : cmd).trim(), false);
+  }
+
+  function startKerolLoop() {
+    if (!kerolEnabled || kerolPaused || !SpeechRec) return;
+    if (kerolRec) return;
+
+    const rec = new SpeechRec();
+    rec.lang = 'pt-BR';
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    kerolRec = rec;
+
+    rec.onresult = async (ev) => {
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const res = ev.results[i];
+        const txt = (res[0]?.transcript || '').trim();
+        if (!txt) continue;
+
+        if (!res.isFinal) {
+          if (WAKE_RE.test(txt) && Date.now() >= kerolArmedUntil) {
+            // Visual cue while user is speaking after saying "Kerol"
+            $('kerolBtn').classList.add('kerol-armed');
+          }
+          continue;
+        }
+
+        const m = txt.match(WAKE_RE);
+        if (m) {
+          const after = (m[1] || '').trim();
+          if (after) {
+            disarmKerol();
+            await handleVoiceCommand(after, true);
+          } else {
+            armKerol();
+          }
+        } else if (Date.now() < kerolArmedUntil) {
+          disarmKerol();
+          await handleVoiceCommand(txt, true);
+        } else {
+          updateKerolUI();
+        }
+      }
+    };
+
+    rec.onerror = (ev) => {
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+        kerolEnabled = false;
+        disarmKerol();
+        toast('Permita o microfone no Chrome para usar a Kerol.', 'err');
+      }
+    };
+
+    rec.onend = () => {
+      kerolRec = null;
+      if (kerolEnabled && !kerolPaused) {
+        clearTimeout(kerolRestartTimer);
+        kerolRestartTimer = setTimeout(startKerolLoop, 450);
+      }
+    };
+
+    try {
+      rec.start();
+    } catch (_) {
+      kerolRec = null;
+      if (kerolEnabled && !kerolPaused) {
+        clearTimeout(kerolRestartTimer);
+        kerolRestartTimer = setTimeout(startKerolLoop, 1000);
+      }
+    }
+  }
+
+  function stopKerolLoop() {
+    clearTimeout(kerolRestartTimer);
+    if (kerolRec) {
+      try { kerolRec.stop(); } catch (_) {}
+      kerolRec = null;
+    }
+  }
+
+  function pauseKerolTemporarily() {
+    kerolPaused = true;
+    stopKerolLoop();
+  }
+
+  function resumeKerolIfWanted() {
+    kerolPaused = false;
+    if (kerolEnabled) {
+      clearTimeout(kerolRestartTimer);
+      kerolRestartTimer = setTimeout(startKerolLoop, 350);
+    }
+  }
+
+  $('kerolBtn').onclick = () => {
+    if (!getToken()) {
+      toast('Conecte sua conta Spotify primeiro.', 'err');
+      return;
+    }
+    if (!SpeechRec) {
+      toast('Este navegador não suporta voz contínua. Use o Chrome.', 'err');
+      return;
+    }
+    kerolEnabled = !kerolEnabled;
+    kerolPaused = false;
+    if (kerolEnabled) {
+      updateKerolUI();
+      toast('👂 Kerol ativada! Diga "Kerol, tocar ..."', 'ok');
+      startKerolLoop();
+    } else {
+      disarmKerol();
+      stopKerolLoop();
+      toast('Escuta da Kerol desligada');
+    }
+  };
 
   function renderTrackList(container, tracks, contextUri = null) {
     container.innerHTML = '';
