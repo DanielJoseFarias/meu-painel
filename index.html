@@ -8,7 +8,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <title>Painel Autônomo · Relógio, Clima & Spotify</title>
-  <link rel="stylesheet" href="styles.css?v=5" />
+  <link rel="stylesheet" href="styles.css?v=6" />
 </head>
 <body>
   <div class="layout">
@@ -119,9 +119,13 @@
               <input id="searchInput" class="input" type="search" placeholder="Buscar música ou artista no Spotify..." autocomplete="off" />
               <button type="button" id="clearSearch" class="clear-btn">×</button>
             </div>
-            <button type="button" id="voiceBtn" class="btn-voice" title="Falar música ou 'tocar ...'">🎤</button>
+            <button type="button" id="voiceBtn" class="btn-voice" title="Falar música ou comando">🎤</button>
             <button type="submit" class="btn-primary">Buscar</button>
           </form>
+          <div id="choiceBanner" class="choice-banner">
+            <span id="choiceBannerText">🎤 Qual número você quer tocar? (Diga 1 a 10, "fila 2" ou "cancelar")</span>
+            <button type="button" id="choiceCancelBtn" class="act act-sec" style="height:28px;padding:0 8px">Cancelar</button>
+          </div>
           <div id="searchList" class="list">
             <div class="empty">Digite o nome de uma música ou cantor e toque em <b>Buscar</b>.</div>
           </div>
@@ -173,6 +177,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

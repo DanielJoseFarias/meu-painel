@@ -580,6 +580,39 @@ html, body {
   flex-shrink: 0;
 }
 
+.num-badge {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: rgba(29, 185, 84, 0.16);
+  border: 1px solid rgba(29, 185, 84, 0.45);
+  color: #86efac;
+  font-size: 13px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.choice-banner {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(29, 185, 84, 0.14);
+  border: 1px solid rgba(29, 185, 84, 0.55);
+  color: #bbf7d0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.choice-banner.show {
+  display: flex;
+}
+
 .meta {
   flex: 1;
   min-width: 0;

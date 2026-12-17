@@ -662,31 +662,46 @@
     $('searchInput').focus();
   };
 
-  async function runSearch(rawQuery, autoPlayFirst = false) {
+  let lastSearchResults = [];
+
+  async function runSearch(rawQuery, fromVoice = false) {
     const q = (rawQuery || '').trim();
     if (!q) return;
     $('searchInput').value = q;
     $('clearSearch').classList.toggle('show', q.length > 0);
     $('searchInput').blur();
+    clearChoiceMode();
     $('searchList').innerHTML = '<div class="empty">Buscando...</div>';
     try {
       const qs = new URLSearchParams({ q, type: 'track', limit: '10' }).toString();
       const r = await spFetch('GET', `/search?${qs}`);
       if (!r.ok) {
+        lastSearchResults = [];
         $('searchList').innerHTML = `<div class="empty">${r.json?.error?.message || 'Erro na busca'}</div>`;
         return;
       }
       const items = r.json?.tracks?.items || [];
+      lastSearchResults = items;
       if (!items.length) {
         $('searchList').innerHTML = '<div class="empty">Nenhuma música encontrada.</div>';
+        if (fromVoice) await speakAndResume('Não encontrei nenhuma música com esse nome.', false);
         return;
       }
-      renderTrackList($('searchList'), items);
-      if (autoPlayFirst && items[0]?.uri) {
-        toast('Tocando: ' + items[0].name, 'ok');
-        await playUri(items[0].uri);
+      renderTrackList($('searchList'), items, null, true);
+
+      if (fromVoice) {
+        if (items.length === 1) {
+          toast('Tocando: ' + items[0].name, 'ok');
+          await playUri(items[0].uri);
+          switchTab('now');
+        } else {
+          const msg = `Encontrei ${items.length} opções. Qual número você quer tocar?`;
+          enterChoiceMode(items.length);
+          await speakAndResume(msg, true);
+        }
       }
     } catch (_) {
+      lastSearchResults = [];
       $('searchList').innerHTML = '<div class="empty">Erro ao buscar no Spotify.</div>';
     }
   }
@@ -725,8 +740,6 @@
       return;
     }
 
-    switchTab('search');
-
     const rec = new SpeechRec();
     rec.lang = 'pt-BR';
     rec.interimResults = true;
@@ -736,7 +749,7 @@
 
     rec.onstart = () => {
       setListeningUI(true);
-      toast('🎤 Ouvindo... diga a música ou "tocar ..."');
+      toast('🎤 Ouvindo... diga um comando ou música');
     };
 
     rec.onresult = (ev) => {
@@ -747,7 +760,7 @@
         else interim += chunk;
       }
       const preview = (finalText + interim).trim();
-      if (preview) {
+      if (preview && currentTab === 'search') {
         $('searchInput').value = preview;
         $('clearSearch').classList.add('show');
       }
@@ -769,11 +782,12 @@
     rec.onend = async () => {
       setListeningUI(false);
       activeRec = null;
-      const spoken = (finalText || $('searchInput').value || '').trim();
+      const spoken = finalText.trim();
       if (spoken) {
-        await handleVoiceCommand(spoken, false);
+        const cleaned = spoken.replace(/^(?:kerol|carol|karol|carrol|querol|kelol)\b[,:\s-]*/i, '').trim();
+        await handleVoiceCommand(cleaned || spoken, true);
       }
-      if (resumeKerol) resumeKerolIfWanted();
+      if (resumeKerol && !choiceWaiting) resumeKerolIfWanted();
     };
 
     try {
@@ -789,7 +803,7 @@
   $('voiceBtn').onclick = startVoiceSearch;
   $('quickVoiceBtn').onclick = startVoiceSearch;
 
-  // ---------------- Continuous Wake Word ("Kerol") ----------------
+  // ---------------- Continuous Wake Word ("Kerol") & Smart Disambiguation ----------------
   const WAKE_RE = /\b(?:kerol|carol|karol|carrol|querol|kelol)\b[,:\s-]*(.*)/i;
   let kerolEnabled = false;
   let kerolPaused = false;
@@ -797,26 +811,72 @@
   let kerolRestartTimer = null;
   let kerolArmedUntil = 0;
   let kerolArmTimer = null;
+  let choiceWaiting = false;
+  let choiceUntil = 0;
+  let choiceTimer = null;
   let lastCmdKey = '';
   let lastCmdAt = 0;
 
+  function normalizeText(s) {
+    return String(s || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[.,!?;:]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function parseSpokenNumber(norm) {
+    const numMap = [
+      [1, /\b(?:1|um|uma|primeiro|primeira)\b/],
+      [2, /\b(?:2|dois|duas|segundo|segunda)\b/],
+      [3, /\b(?:3|tres|terceiro|terceira)\b/],
+      [4, /\b(?:4|quatro|quarto|quarta)\b/],
+      [5, /\b(?:5|cinco|quinto|quinta)\b/],
+      [6, /\b(?:6|seis|meia|sexto|sexta)\b/],
+      [7, /\b(?:7|sete|setimo|setima)\b/],
+      [8, /\b(?:8|oito|oitavo|oitava)\b/],
+      [9, /\b(?:9|nove|nono|nona)\b/],
+      [10, /\b(?:10|dez|decimo|decima)\b/],
+    ];
+    for (const [val, re] of numMap) {
+      if (re.test(norm)) return val;
+    }
+    return null;
+  }
+
+  function parseSpokenVolume(norm) {
+    const digit = norm.match(/\b(\d{1,3})\b/);
+    if (digit) return Math.max(0, Math.min(100, Number(digit[1])));
+    const words = {
+      zero: 0, mudo: 0, dez: 10, quinze: 15, vinte: 20, trinta: 30,
+      quarenta: 40, cinquenta: 50, sessenta: 60, setenta: 70,
+      oitenta: 80, noventa: 90, cem: 100, maximo: 100,
+    };
+    for (const [w, v] of Object.entries(words)) {
+      if (new RegExp(`\\b${w}\\b`).test(norm)) return v;
+    }
+    return null;
+  }
+
   function updateKerolUI() {
     const btn = $('kerolBtn');
-    const armed = kerolEnabled && Date.now() < kerolArmedUntil;
+    const armed = (kerolEnabled && Date.now() < kerolArmedUntil) || choiceWaiting;
     btn.classList.toggle('kerol-on', kerolEnabled && !armed);
     btn.classList.toggle('kerol-armed', armed);
-    btn.textContent = armed ? '🎤 Fale...' : kerolEnabled ? '👂 Kerol ON' : '👂 Kerol';
+    btn.textContent = choiceWaiting ? '🎤 Qual nº?' : armed ? '🎤 Fale...' : kerolEnabled ? '👂 Kerol ON' : '👂 Kerol';
   }
 
   function armKerol() {
-    kerolArmedUntil = Date.now() + 7000;
+    kerolArmedUntil = Date.now() + 8000;
     updateKerolUI();
     toast('👂 Kerol ouvindo... diga o comando!', 'ok');
     clearTimeout(kerolArmTimer);
     kerolArmTimer = setTimeout(() => {
       kerolArmedUntil = 0;
       updateKerolUI();
-    }, 7100);
+    }, 8100);
   }
 
   function disarmKerol() {
@@ -825,62 +885,222 @@
     updateKerolUI();
   }
 
+  function enterChoiceMode(count) {
+    choiceWaiting = true;
+    choiceUntil = Date.now() + 14000;
+    $('choiceBannerText').textContent = `🎤 Qual número quer tocar? Diga de 1 a ${count}, "fila 2" ou "cancelar"`;
+    $('choiceBanner').classList.add('show');
+    updateKerolUI();
+    clearTimeout(choiceTimer);
+    choiceTimer = setTimeout(() => {
+      clearChoiceMode();
+    }, 14100);
+  }
+
+  function clearChoiceMode() {
+    choiceWaiting = false;
+    choiceUntil = 0;
+    clearTimeout(choiceTimer);
+    $('choiceBanner').classList.remove('show');
+    updateKerolUI();
+  }
+
+  $('choiceCancelBtn').onclick = () => {
+    clearChoiceMode();
+    toast('Seleção cancelada');
+  };
+
+  async function speakAndResume(text, listenForChoice) {
+    const wasKerol = kerolEnabled;
+    if (wasKerol) pauseKerolTemporarily();
+
+    if ('speechSynthesis' in window) {
+      await new Promise((resolve) => {
+        let done = false;
+        const finish = () => { if (!done) { done = true; resolve(); } };
+        const guard = setTimeout(finish, 4500);
+        try {
+          window.speechSynthesis.cancel();
+          const u = new SpeechSynthesisUtterance(text);
+          u.lang = 'pt-BR';
+          u.rate = 1.08;
+          u.onend = () => { clearTimeout(guard); finish(); };
+          u.onerror = () => { clearTimeout(guard); finish(); };
+          window.speechSynthesis.speak(u);
+        } catch (_) {
+          clearTimeout(guard);
+          finish();
+        }
+      });
+    }
+
+    if (listenForChoice) {
+      // Refresh the 14s window after speech finishes
+      choiceUntil = Date.now() + 14000;
+      clearTimeout(choiceTimer);
+      choiceTimer = setTimeout(clearChoiceMode, 14100);
+      if (wasKerol) {
+        resumeKerolIfWanted();
+      } else {
+        // One-shot choice listener when triggered via manual 🎤 button
+        listenOnceForChoice();
+      }
+    } else if (wasKerol) {
+      resumeKerolIfWanted();
+    }
+  }
+
+  function listenOnceForChoice() {
+    if (!SpeechRec || !choiceWaiting) return;
+    const rec = new SpeechRec();
+    rec.lang = 'pt-BR';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    activeRec = rec;
+    setListeningUI(true);
+    rec.onresult = async (ev) => {
+      const spoken = (ev.results[0]?.[0]?.transcript || '').trim();
+      if (spoken) await handleChoiceSpoken(spoken);
+    };
+    rec.onerror = () => {};
+    rec.onend = () => {
+      setListeningUI(false);
+      activeRec = null;
+    };
+    try { rec.start(); } catch (_) { setListeningUI(false); activeRec = null; }
+  }
+
+  async function handleChoiceSpoken(rawText) {
+    const norm = normalizeText(rawText).replace(/^(?:kerol|carol|karol|carrol|querol|kelol)\s+/, '');
+    if (/^(?:cancelar|cancela|nenhum|nenhuma|deixa|sair|fechar)\b/.test(norm)) {
+      clearChoiceMode();
+      toast('Busca mantida na tela');
+      return true;
+    }
+    const idx = parseSpokenNumber(norm);
+    if (idx && idx >= 1 && idx <= lastSearchResults.length) {
+      const tr = lastSearchResults[idx - 1];
+      clearChoiceMode();
+      if (/\b(?:fila|adicionar|colocar na fila)\b/.test(norm)) {
+        await queueUri(tr.uri);
+      } else {
+        if (await playUri(tr.uri)) {
+          toast(`▶ Tocando #${idx}: ${tr.name}`, 'ok');
+          switchTab('now');
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
   async function handleVoiceCommand(rawCmd, allowControls = true) {
-    const cmd = (rawCmd || '').trim();
+    const cmd = String(rawCmd || '').replace(/[.,!?;:]+$/g, '').trim();
     if (!cmd) return;
-    const key = cmd.toLowerCase();
-    if (key === lastCmdKey && Date.now() - lastCmdAt < 2500) return;
-    lastCmdKey = key;
+    const norm = normalizeText(cmd);
+    if (!norm) return;
+
+    if (norm === lastCmdKey && Date.now() - lastCmdAt < 2200) return;
+    lastCmdKey = norm;
     lastCmdAt = Date.now();
 
+    // 1) If we are waiting for a track choice OR the user explicitly picks a number from open search results
+    if (choiceWaiting && Date.now() < choiceUntil && lastSearchResults.length) {
+      if (await handleChoiceSpoken(cmd)) return;
+    }
+    if (currentTab === 'search' && lastSearchResults.length && /^(?:tocar\s+(?:a\s+|o\s+)?|numero\s+|opcao\s+|fila\s+)/.test(norm)) {
+      if (await handleChoiceSpoken(cmd)) return;
+    }
+
+    // 2) STRICT CONTROL ACTIONS FIRST (never open search!)
     if (allowControls) {
-      if (/^(?:pausar|pausa|parar|pare)$/i.test(cmd)) {
+      // Pause
+      if (/^(?:pausar|pausa|pause|parar|para|pare)(?:\s+(?:a\s+)?(?:musica|som|spotify|ai|agora))?$/.test(norm)) {
+        clearChoiceMode();
         const r = await spFetch('PUT', '/me/player/pause');
         if (r.ok) { toast('⏸ Pausado', 'ok'); setTimeout(pollPlayer, 350); }
+        else toast('Não foi possível pausar', 'err');
         return;
       }
-      if (/^(?:continuar|retomar|play|voltar a tocar)$/i.test(cmd)) {
+
+      // Resume / Play (without song name)
+      if (/^(?:continuar|continua|retomar|retoma|play|dar play|tocar|toca|voltar a tocar|despausar)(?:\s+(?:a\s+)?(?:musica|som|spotify))?$/.test(norm)) {
+        clearChoiceMode();
         const r = await spFetch('PUT', '/me/player/play');
         if (r.ok) { toast('▶ Tocando', 'ok'); setTimeout(pollPlayer, 350); }
+        else toast('Diga "Alexa, toca Spotify" para ativar o aparelho.', 'err');
         return;
       }
-      if (/^(?:pr[oó]xima|pular|avan[cç]ar|pr[oó]xima m[uú]sica)$/i.test(cmd)) {
+
+      // Next track
+      if (/^(?:proxima|proximo|pular|pula|avancar|avanca|passar|passa|seguir)(?:\s+(?:a\s+)?(?:musica|faixa|essa|esta|por favor))?$/.test(norm)) {
+        clearChoiceMode();
         const r = await spFetch('POST', '/me/player/next');
         if (r.ok) { toast('⏭ Próxima música', 'ok'); setTimeout(pollPlayer, 500); }
+        else toast('Não foi possível avançar', 'err');
         return;
       }
-      if (/^(?:anterior|voltar|m[uú]sica anterior)$/i.test(cmd)) {
+
+      // Previous track
+      if (/^(?:anterior|voltar|volta|retroceder|musica anterior|faixa anterior)(?:\s+(?:a\s+)?(?:musica|faixa|por favor))?$/.test(norm)) {
+        clearChoiceMode();
         const r = await spFetch('POST', '/me/player/previous');
         if (r.ok) { toast('⏮ Música anterior', 'ok'); setTimeout(pollPlayer, 500); }
+        else toast('Não foi possível voltar', 'err');
         return;
       }
-      if (/^(?:curtir|curte|favoritar|gostei)$/i.test(cmd)) {
+
+      // Like track
+      if (/^(?:curtir|curte|curta|favoritar|favorita|gostei|salvar)(?:\s+(?:a\s+|essa\s+|esta\s+)?(?:musica|faixa))?$/.test(norm)) {
+        clearChoiceMode();
         $('btnLike').click();
         return;
       }
-      const volMatch = cmd.match(/^volume\s+(\d{1,3})/i);
-      if (volMatch) {
-        const v = Math.max(0, Math.min(100, Number(volMatch[1])));
-        const r = await spFetch('PUT', `/me/player/volume?volume_percent=${v}`);
-        if (r.ok) {
-          $('volSlider').value = v;
-          $('volVal').textContent = v + '%';
-          toast(`🔊 Volume ${v}%`, 'ok');
-        }
+
+      // Return to Now Playing tab
+      if (/^(?:tocando|tela inicial|inicio|fechar busca|sair da busca)$/.test(norm)) {
+        clearChoiceMode();
+        switchTab('now');
         return;
+      }
+
+      // Volume up / down / exact number
+      if (/^(?:aumentar|aumenta|subir|sobe)\s+(?:o\s+)?volume$/.test(norm)) {
+        const cur = Number($('volSlider').value) || 50;
+        const v = Math.min(100, cur + 15);
+        const r = await spFetch('PUT', `/me/player/volume?volume_percent=${v}`);
+        if (r.ok) { $('volSlider').value = v; $('volVal').textContent = v + '%'; toast(`🔊 Volume ${v}%`, 'ok'); }
+        return;
+      }
+      if (/^(?:diminuir|diminui|abaixar|abaixa|baixar|baixa)\s+(?:o\s+)?volume$/.test(norm)) {
+        const cur = Number($('volSlider').value) || 50;
+        const v = Math.max(0, cur - 15);
+        const r = await spFetch('PUT', `/me/player/volume?volume_percent=${v}`);
+        if (r.ok) { $('volSlider').value = v; $('volVal').textContent = v + '%'; toast(`🔉 Volume ${v}%`, 'ok'); }
+        return;
+      }
+      if (/\bvolume\b/.test(norm) || /^mudo$/.test(norm)) {
+        const v = parseSpokenVolume(norm);
+        if (v !== null) {
+          const r = await spFetch('PUT', `/me/player/volume?volume_percent=${v}`);
+          if (r.ok) {
+            $('volSlider').value = v;
+            $('volVal').textContent = v + '%';
+            toast(`🔊 Volume ${v}%`, 'ok');
+          }
+          return;
+        }
       }
     }
 
-    const playMatch = cmd.match(/^(?:tocar|toca|toque|coloca|coloque|reproduzir)\s+(.+)$/i);
-    if (playMatch && playMatch[1].trim()) {
-      switchTab('search');
-      await runSearch(playMatch[1].trim(), true);
-      return;
-    }
+    // 3) SEARCH & CHOOSE FLOW (only when not a control action!)
+    const query = cmd
+      .replace(/^(?:buscar|busca|pesquisar|pesquisa|procurar|procura|tocar|toca|toque|colocar|coloca|coloque|reproduzir)\s+/i, '')
+      .trim();
 
-    const searchMatch = cmd.match(/^(?:buscar|busca|pesquisar|pesquisa|procurar|procura)\s+(.+)$/i);
+    if (!query) return;
     switchTab('search');
-    await runSearch((searchMatch ? searchMatch[1] : cmd).trim(), false);
+    await runSearch(query, true);
   }
 
   function startKerolLoop() {
@@ -902,10 +1122,15 @@
 
         if (!res.isFinal) {
           if (WAKE_RE.test(txt) && Date.now() >= kerolArmedUntil) {
-            // Visual cue while user is speaking after saying "Kerol"
             $('kerolBtn').classList.add('kerol-armed');
           }
           continue;
+        }
+
+        // Priority 1: If waiting for user to pick a track number from search results
+        if (choiceWaiting && Date.now() < choiceUntil) {
+          const handled = await handleChoiceSpoken(txt);
+          if (handled) continue;
         }
 
         const m = txt.match(WAKE_RE);
@@ -996,12 +1221,19 @@
     }
   };
 
-  function renderTrackList(container, tracks, contextUri = null) {
+  function renderTrackList(container, tracks, contextUri = null, numbered = false) {
     container.innerHTML = '';
-    tracks.forEach((tr) => {
+    tracks.forEach((tr, i) => {
       if (!tr || !tr.uri) return;
       const row = document.createElement('div');
       row.className = 'row-item';
+
+      if (numbered) {
+        const badge = document.createElement('div');
+        badge.className = 'num-badge';
+        badge.textContent = String(i + 1);
+        row.appendChild(badge);
+      }
 
       const img = document.createElement('img');
       img.className = 'thumb';
