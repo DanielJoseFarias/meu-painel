@@ -505,11 +505,11 @@
     return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
   }
 
-  async function checkLiked(trackId) {
-    if (!trackId || trackId === likedTrackId) return;
-    likedTrackId = trackId;
+  async function checkLiked(trackUri) {
+    if (!trackUri || trackUri === likedTrackId) return;
+    likedTrackId = trackUri;
     try {
-      const r = await spFetch('GET', `/me/tracks/contains?ids=${encodeURIComponent(trackId)}`);
+      const r = await spFetch('GET', `/me/library/contains?uris=${encodeURIComponent(trackUri)}`);
       if (r.ok && Array.isArray(r.json)) {
         isLiked = Boolean(r.json[0]);
         $('btnLike').textContent = isLiked ? '❤️' : '🤍';
@@ -557,7 +557,7 @@
         $('volSlider').value = st.device.volume_percent;
         $('volVal').textContent = st.device.volume_percent + '%';
       }
-      checkLiked(tr.id);
+      checkLiked(tr.uri);
     } catch (_) {}
   }
 
@@ -607,14 +607,19 @@
   };
 
   $('btnLike').onclick = async () => {
-    const id = playerState?.item?.id;
-    if (!id) return;
-    const r = await spFetch(isLiked ? 'DELETE' : 'PUT', `/me/tracks?ids=${encodeURIComponent(id)}`);
+    const uri = playerState?.item?.uri;
+    if (!uri) {
+      toast('Nenhuma música tocando para curtir.', 'err');
+      return;
+    }
+    const r = await spFetch(isLiked ? 'DELETE' : 'PUT', `/me/library?uris=${encodeURIComponent(uri)}`);
     if (r.ok) {
       isLiked = !isLiked;
       $('btnLike').textContent = isLiked ? '❤️' : '🤍';
       $('btnLike').classList.toggle('on', isLiked);
       toast(isLiked ? 'Salva nas Curtidas ❤️' : 'Removida das Curtidas', 'ok');
+    } else {
+      toast(r.json?.error?.message || `Erro ao curtir (${r.status})`, 'err');
     }
   };
 
@@ -799,12 +804,15 @@
     $('plBackBtn').style.display = 'inline-block';
     $('plTitle').textContent = pl.name;
     $('playlistList').innerHTML = '<div class="empty">Carregando faixas...</div>';
-    const r = await spFetch('GET', `/playlists/${encodeURIComponent(pl.id)}/tracks?limit=30`);
+    let r = await spFetch('GET', `/playlists/${encodeURIComponent(pl.id)}/items?limit=30`);
+    if (!r.ok && r.status === 404) {
+      r = await spFetch('GET', `/playlists/${encodeURIComponent(pl.id)}/tracks?limit=30`);
+    }
     if (!r.ok) {
       $('playlistList').innerHTML = '<div class="empty">O Spotify só permite listar faixas de playlists suas. Use "▶ Tocar" na lista para tocar a playlist inteira.</div>';
       return;
     }
-    const tracks = (r.json?.items || []).map((i) => i.track).filter(Boolean);
+    const tracks = (r.json?.items || []).map((i) => i.item || i.track).filter(Boolean);
     if (!tracks.length) {
       $('playlistList').innerHTML = '<div class="empty">Playlist vazia.</div>';
       return;
