@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <title>Painel Autônomo · Relógio, Clima & Spotify</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="layout">
+    <!-- Left Column: Clock + Weather -->
+    <div class="col-left">
+      <div class="card clock-card">
+        <div class="clock-row">
+          <span id="clockHM" class="clock-hm">--:--</span>
+          <span id="clockSec" class="clock-sec">00</span>
+        </div>
+        <div id="clockDate" class="clock-date">Carregando data...</div>
+      </div>
+
+      <div class="card weather-card">
+        <div class="weather-head">
+          <button type="button" id="cityBtn" class="city-btn">📍 <span id="cityName">Escolher cidade</span> ✎</button>
+          <span id="weatherUpdated" style="font-size:11px;color:var(--muted)"></span>
+        </div>
+        <div class="weather-now">
+          <div id="weatherIco" class="weather-ico">⛅</div>
+          <div>
+            <div id="weatherTemp" class="weather-temp">--°</div>
+            <div id="weatherDesc" class="weather-desc">Toque na cidade para configurar</div>
+          </div>
+        </div>
+        <div id="weatherExtra" class="weather-extra"></div>
+        <div id="forecast" class="forecast"></div>
+      </div>
+
+      <div class="util-bar">
+        <button type="button" id="wakeBtn" class="util-btn on">☀️ Tela acesa</button>
+        <button type="button" id="nightBtn" class="util-btn">🌙 Noturno</button>
+        <button type="button" id="fullBtn" class="util-btn">⛶ Tela cheia</button>
+      </div>
+    </div>
+
+    <!-- Right Column: Spotify -->
+    <div class="card spotify-card">
+      <div class="sp-header">
+        <div class="tabs" id="tabs">
+          <button type="button" class="tab active" data-tab="now">▶ Tocando</button>
+          <button type="button" class="tab" data-tab="search">🔍 Buscar</button>
+          <button type="button" class="tab" data-tab="playlists">🎵 Playlists</button>
+          <button type="button" class="tab" data-tab="queue">📋 Fila</button>
+        </div>
+        <div class="device-wrap">
+          <select id="deviceSelect" class="device-select" aria-label="Saída de áudio">
+            <option value="">Saída: Automática</option>
+          </select>
+          <button type="button" id="refreshDevicesBtn" class="icon-btn" title="Atualizar aparelhos">↻</button>
+          <button type="button" id="logoutBtn" class="icon-btn" title="Sair do Spotify" style="display:none">⏻</button>
+        </div>
+      </div>
+
+      <div class="sp-body">
+        <!-- Auth Prompt -->
+        <div id="authBox" class="auth-box" style="display:none">
+          <div style="font-size:36px">🎧</div>
+          <div style="font-size:18px;font-weight:800">Conectar Spotify (100% sem PC)</div>
+          <div style="font-size:13px;color:var(--muted);max-width:360px">
+            Entre com sua conta Spotify Premium para controlar sua Alexa, buscar músicas e ver suas playlists direto no celular.
+          </div>
+          <button type="button" id="loginBtn" class="btn-primary" style="height:48px;padding:0 24px;font-size:15px">Conectar com Spotify</button>
+          <div style="font-size:11px;color:var(--muted);margin-top:4px">Redirect URI deste painel:</div>
+          <code id="redirectUriText"></code>
+        </div>
+
+        <!-- Tab: Now Playing -->
+        <div id="tab-now" class="panel active">
+          <div class="np-top">
+            <img id="npCover" class="np-cover" alt="" />
+            <div class="np-info">
+              <div id="npDeviceBadge" class="np-badge">Spotify</div>
+              <div id="npTitle" class="np-title">Nada tocando agora</div>
+              <div id="npArtist" class="np-artist">Diga "Alexa, toca Spotify" ou busque uma música</div>
+              <div id="npAlbum" class="np-album"></div>
+            </div>
+          </div>
+
+          <div class="progress-wrap">
+            <span id="npPos">0:00</span>
+            <input id="npSeek" class="slider" type="range" min="0" max="100" value="0" />
+            <span id="npDur">0:00</span>
+          </div>
+
+          <div class="controls">
+            <button type="button" id="btnShuffle" class="ctrl" title="Aleatório">🔀</button>
+            <button type="button" id="btnPrev" class="ctrl" title="Anterior">⏮</button>
+            <button type="button" id="btnPlay" class="ctrl play" title="Play/Pausa">▶</button>
+            <button type="button" id="btnNext" class="ctrl" title="Próxima">⏭</button>
+            <button type="button" id="btnRepeat" class="ctrl" title="Repetir">🔁</button>
+            <button type="button" id="btnLike" class="ctrl" title="Curtir">🤍</button>
+          </div>
+
+          <div class="vol-row">
+            <span>🔊</span>
+            <input id="volSlider" class="slider" type="range" min="0" max="100" value="60" />
+            <span id="volVal" style="min-width:34px;text-align:right">60%</span>
+          </div>
+        </div>
+
+        <!-- Tab: Search -->
+        <div id="tab-search" class="panel">
+          <form id="searchForm" class="search-form">
+            <div class="search-box">
+              <input id="searchInput" class="input" type="search" placeholder="Buscar música ou artista no Spotify..." autocomplete="off" />
+              <button type="button" id="clearSearch" class="clear-btn">×</button>
+            </div>
+            <button type="submit" class="btn-primary">Buscar</button>
+          </form>
+          <div id="searchList" class="list">
+            <div class="empty">Digite o nome de uma música ou cantor e toque em <b>Buscar</b>.</div>
+          </div>
+        </div>
+
+        <!-- Tab: Playlists -->
+        <div id="tab-playlists" class="panel">
+          <div id="playlistHeader" style="display:flex;align-items:center;gap:8px">
+            <button type="button" id="plBackBtn" class="act act-sec" style="display:none">← Voltar</button>
+            <span id="plTitle" style="font-size:14px;font-weight:700">Suas Playlists</span>
+            <button type="button" id="plRefreshBtn" class="act act-sec" style="margin-left:auto">↻ Atualizar</button>
+          </div>
+          <div id="playlistList" class="list">
+            <div class="empty">Carregando playlists...</div>
+          </div>
+        </div>
+
+        <!-- Tab: Queue -->
+        <div id="tab-queue" class="panel">
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <span style="font-size:14px;font-weight:700">Próximas na Fila</span>
+            <button type="button" id="queueRefreshBtn" class="act act-sec">↻ Atualizar</button>
+          </div>
+          <div id="queueList" class="list">
+            <div class="empty">Nenhuma música na fila.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Night Overlay -->
+  <div id="nightOverlay" class="night-overlay">
+    <div id="nightClock" class="night-clock">--:--</div>
+    <div id="nightSub" class="night-sub">Toque na tela para sair do modo noturno</div>
+  </div>
+
+  <!-- City Modal -->
+  <div id="cityModal" class="modal-bg">
+    <div class="modal">
+      <h3>Escolher cidade do clima</h3>
+      <form id="cityForm" class="search-form">
+        <input id="cityInput" class="input" type="text" placeholder="Ex: São Paulo, Curitiba, Rio..." />
+        <button type="submit" class="btn-primary">Buscar</button>
+      </form>
+      <div id="cityResults" class="modal-list"></div>
+      <button type="button" id="cityClose" class="act act-sec" style="align-self:flex-end">Fechar</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>
